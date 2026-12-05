@@ -1,121 +1,68 @@
-# العرض العملي: تشفير قواعد البيانات
-**Le chiffrement des bases de données : techniques, enjeux et limites**
+# Démonstration pratique : le chiffrement des bases de données
+**Techniques, enjeux et limites** (module Cryptographie et sécurité des données)
 
-## ما تحتاجه قبل العرض
-1. **Docker Desktop**: لتشغيل قاعدة PostgreSQL بأمر واحد.
-2. **Python 3**، ثم ثبّت المكتبتين بهذا الأمر:
+Cette démonstration montre, sur une base PostgreSQL d'hôpital avec 8 patients fictifs, ce que le chiffrement protège et quelles sont ses limites.
+
+## Prérequis
+1. **Docker Desktop** : pour lancer PostgreSQL en une commande.
+2. **Python 3**, puis installer les deux bibliothèques :
    ```
    pip install psycopg2-binary cryptography
    ```
-3. **Wireshark**: اختياري، لمرحلة التشفير أثناء النقل.
+3. **Wireshark** (facultatif) : pour l'étape du chiffrement en transit (TLS).
 
-## الملفات
-| الملف | الدور |
+## Contenu du dépôt
+| Fichier | Rôle |
 |---|---|
-| `docker-compose.yml` | يشغّل قاعدة PostgreSQL مع تسجيل الاستعلامات وتفعيل TLS |
-| `sql/01_sans_chiffrement.sql` | قاعدة بلا تشفير |
-| `sql/02_pgcrypto.sql` | تشفير عمود داخل القاعدة |
-| `03_chiffrement_application.py` | التشفير داخل التطبيق، ثم هجوم التكرار |
-| `sql/04_performance.sql` | قياس كلفة التشفير على الأداء |
+| `docker-compose.yml` | Lance PostgreSQL 16 avec la journalisation des requêtes et TLS |
+| `sql/01_sans_chiffrement.sql` | Crée la table des patients, sans chiffrement |
+| `sql/02_pgcrypto.sql` | Chiffre la colonne diagnostic avec pgcrypto |
+| `03_chiffrement_application.py` | Chiffrement côté application (AES-256-GCM), puis attaque par fréquence |
+| `sql/04_performance.sql` | Mesure le coût du chiffrement sur les performances |
+| `Chiffrement des bases de donnees.pptx` | Présentation PowerPoint |
+| `Oral et commandes par slide.pdf` | Texte de l'oral et commandes de chaque slide |
 
----
-
-## التشغيل
-افتح الطرفية (Terminal أو CMD) داخل المجلد، ثم نفّذ:
+## Lancement
+Ouvrir Docker Desktop, puis dans PowerShell, dans le dossier du projet :
 ```
 docker compose up -d
 ```
-انتظر نحو 10 ثوانٍ حتى تشتغل القاعدة.
+Attendre environ 10 secondes.
 
----
-
-## المرحلة 1: قاعدة بلا تشفير (المشكلة)
+## Démo 1 : le disque avant et après chiffrement
 ```
 docker exec -it demo-db psql -U admin -d hopital -f /sql/01_sans_chiffrement.sql
-```
-**ماذا يحدث:** ننشئ جدول مرضى فيه الاسم ورقم البطاقة والتشخيص، فيظهر كل شيء بوضوح.
-
-ثم نُثبت أن البيانات مكشوفة حتى داخل ملفات القرص نفسها:
-```
 docker exec demo-db grep -rao -e Diabete -e Hypertension /var/lib/postgresql/data/base
-```
-**ماذا تقول للأستاذ:** «من يسرق القرص أو النسخة الاحتياطية يقرأ التشخيصات مباشرة، دون الحاجة إلى كلمة مرور القاعدة. هذا هو **الرهان (Enjeu)**.»
-
----
-
-## المرحلة 2: تشفير عمود باستخدام pgcrypto
-```
 docker exec -it demo-db psql -U admin -d hopital -f /sql/02_pgcrypto.sql
-```
-**ماذا يحدث:**
-1. نشفّر عمود التشخيص بمفتاح سري (`MaCleSecrete2026`)، فيظهر رموزًا غير مفهومة.
-2. لاحظ أن «Diabete» يعطي نصًّا مشفّرًا مختلفًا في كل سطر، لأن التشفير **عشوائي**.
-3. مع المفتاح الصحيح تعود البيانات مقروءة.
-4. مع مفتاح خاطئ يظهر خطأ `Wrong key or corrupt data`، وهذا متوقَّع.
-
-أعد البحث في القرص، فلن تجد شيئًا هذه المرة:
-```
 docker exec demo-db grep -rao -e Diabete -e Hypertension /var/lib/postgresql/data/base
 ```
+Avant le chiffrement, les diagnostics sont lisibles directement dans les fichiers du disque. Après pgcrypto, la même recherche ne trouve plus rien.
 
-**الحدّ (Limite): المفتاح يظهر في السجلات!**
+## Démo 2 : la clé fuit dans les journaux
 ```
-docker logs demo-db 2>&1 | grep MaCleSecrete
+docker logs demo-db 2>&1 | Select-String MaCleSecrete
 ```
-**ماذا تقول:** «المفتاح يُرسَل داخل الاستعلام، فيُسجَّل بوضوح في سجلات الخادم. من يقرأ السجلات يملك المفتاح. **إدارة المفاتيح هي نقطة الضعف الحقيقية**.»
+La clé `MaCleSecrete2026` apparaît en clair dans les journaux du serveur : la gestion des clés est le vrai point faible.
 
----
-
-## المرحلتان 3 و4: التشفير داخل التطبيق ثم هجوم التكرار
+## Démo 3 : chiffrement côté application et attaque par fréquence
 ```
 python 03_chiffrement_application.py
 ```
-البرنامج يتوقف بعد كل جزء: اضغط **Entrée** للانتقال إلى الجزء التالي.
+Appuyer sur Entrée entre chaque partie. L'administrateur ne voit que du chiffré, mais l'index déterministe (HMAC) laisse fuir les fréquences : un attaquant devine le diagnostic le plus courant sans connaître la clé.
 
-| الجزء | ماذا يُظهر |
-|---|---|
-| **A** | ما يراه مدير القاعدة: رموز مشفّرة فقط، لأن المفتاح في التطبيق وليس في القاعدة |
-| **B** | التطبيق الذي يملك المفتاح يقرأ البيانات عاديًا |
-| **C** | **حدّ:** البحث عن مرضى السكري يعطي 0 نتيجة، لأن التشفير العشوائي يمنع البحث. ثم نستعمل «فهرسًا أعمى» حتميًا (HMAC) فينجح البحث |
-| **D** | **هجوم:** نعدّ تكرار قيم الفهرس دون أي مفتاح، فالقيمة الأكثر تكرارًا (4 مرات) هي غالبًا المرض الأكثر شيوعًا، أي السكري |
-
-**ماذا تقول:** «هناك مقايضة: التشفير العشوائي آمن لكنه يمنع البحث، والتشفير الحتمي يسمح بالبحث لكنه يُسرّب معلومات. لا يوجد حلّ مثالي.»
-
----
-
-## المرحلة 5: الأداء
+## Démo 4 : le coût en performances
 ```
 docker exec -it demo-db psql -U admin -d hopital -f /sql/04_performance.sql
 ```
-قارن الأوقات (`Time: ... ms`) بين:
-- إدخال 20 ألف سطر بلا تشفير، ثم مع التشفير.
-- البحث في الجدول العادي، ثم في الجدول المشفّر، حيث يجب فك تشفير كل السطور للبحث.
+Comparer les lignes `Time` : l'insertion et la recherche sont beaucoup plus lentes avec chiffrement.
 
-**ماذا تقول:** «التشفير له **كلفة** في السرعة.»
+## Étape facultative : TLS avec Wireshark
+Capturer l'interface loopback avec le filtre `tcp.port == 5432`. Dans le programme Python, `sslmode="disable"` rend les requêtes lisibles ; `sslmode="require"` les chiffre.
 
----
-
-## المرحلة 6 (إضافية): التشفير أثناء النقل (TLS) بـ Wireshark
-1. افتح Wireshark والتقط حركة واجهة **Loopback** (أو Adapter for loopback traffic في Windows)، مع الفلتر: `tcp.port == 5432`
-2. في ملف Python غيّر `sslmode="require"` إلى `sslmode="disable"`، ثم شغّله: سترى الاستعلامات وأسماء المرضى بوضوح في Wireshark.
-3. أرجعه إلى `sslmode="require"` وشغّله مرة أخرى: كل شيء أصبح مشفّرًا.
-
-**ماذا تقول:** «تشفير القاعدة على القرص لا يحمي البيانات وهي تمرّ في الشبكة، لذا نحتاج TLS أيضًا.»
-
----
-
-## الخاتمة التي تقولها في النهاية
-- التشفير يحمي من سرقة الأقراص والنسخ الاحتياطية، ومن مدير القاعدة إذا كان التشفير داخل التطبيق.
-- لكن له حدود: إدارة المفاتيح، وصعوبة البحث، وتسرّب المعلومات في التشفير الحتمي، وكلفة الأداء.
-- لهذا يجب أن يكون **طبقة ضمن عدة طبقات حماية** (Défense en profondeur): صلاحيات الوصول، والمراقبة، وTLS، وإدارة جيدة للمفاتيح.
-
-## بعد العرض
-لإيقاف القاعدة وحذف كل شيء:
+## Arrêter la base
 ```
 docker compose down
 ```
 
-## نصائح
-- جرّب كل شيء في البيت قبل العرض بيوم.
-- خذ لقطات شاشة لكل مرحلة، احتياطًا لأي عطل أثناء العرض.
-- إذا لم يشتغل Docker، يمكنك تثبيت PostgreSQL مباشرة وتنفيذ ملفات SQL بـ pgAdmin أو psql.
+## Conclusion
+Le chiffrement est nécessaire mais pas suffisant : il doit s'intégrer dans une défense en profondeur (contrôle d'accès, gestion des clés, TLS, audit, sauvegardes chiffrées).
